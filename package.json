@@ -1,0 +1,13 @@
+{
+  "name": "backend-academia",
+  "version": "1.0.0",
+  "description": "API REST para o Sistema de Academia - EA2/EA3",
+  "main": "api/server.js",
+  "scripts": {
+    "start": "node api/index.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.19.2"
+  }
+}
