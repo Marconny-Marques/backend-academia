@@ -1,11 +1,3 @@
-const express = require('express');
-const cors = require('cors');
-
-const app = express();
-app.use(cors());
-app.use(express.json());
-
-// Banco de dados em memória (pré-populado para testes e demonstração)
 let alunos = [
   { id: 1, nome: 'Carlos Eduardo Silva', idade: 25, objetivo: 'Hipertrofia', plano: 'Anual' },
   { id: 2, nome: 'Mariana Souza', idade: 31, objetivo: 'Emagrecimento', plano: 'Semestral' },
@@ -45,166 +37,175 @@ let nextAlunoId = 4;
 let nextProfessorId = 3;
 let nextTreinoId = 4;
 
-// Rota raiz (Healthcheck)
-app.get('/', (req, res) => {
-  res.json({
-    status: 'Online',
-    projeto: 'Sistema de Academia API (EA2)',
-    endpoints: ['/api/alunos', '/api/professores', '/api/treinos', '/api/relatorios/treinos-por-professor']
+function lerBody(req) {
+  return new Promise((resolve) => {
+    if (req.body && typeof req.body === 'object') return resolve(req.body);
+    let data = '';
+    req.on('data', chunk => { data += chunk; });
+    req.on('end', () => {
+      try { resolve(data ? JSON.parse(data) : {}); }
+      catch { resolve({}); }
+    });
   });
-});
+}
 
-// ==================== CRUD ALUNOS ====================
-app.get('/api/alunos', (req, res) => {
-  res.json(alunos);
-});
+function responder(res, status, dados) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (dados === null) return res.end();
+  res.end(JSON.stringify(dados));
+}
 
-app.post('/api/alunos', (req, res) => {
-  const { nome, idade, objetivo, plano } = req.body;
-  if (!nome || !idade || !objetivo || !plano) {
-    return res.status(400).json({ erro: 'Todos os campos de Aluno são obrigatórios.' });
-  }
-  const novoAluno = { id: nextAlunoId++, nome, idade: Number(idade), objetivo, plano };
-  alunos.push(novoAluno);
-  res.status(201).json(novoAluno);
-});
+module.exports = async (req, res) => {
+  // Libera CORS para o Front-end na Vercel e Localhost
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
-app.put('/api/alunos/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = alunos.findIndex(a => a.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Aluno não encontrado.' });
-
-  const { nome, idade, objetivo, plano } = req.body;
-  alunos[index] = { id, nome, idade: Number(idade), objetivo, plano };
-  res.json(alunos[index]);
-});
-
-app.delete('/api/alunos/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = alunos.findIndex(a => a.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Aluno não encontrado.' });
-
-  // Remove treinos vinculados ao aluno (integridade referencial)
-  treinos = treinos.filter(t => t.alunoId !== id);
-  alunos.splice(index, 1);
-  res.status(204).send();
-});
-
-// ==================== CRUD PROFESSORES ====================
-app.get('/api/professores', (req, res) => {
-  res.json(professores);
-});
-
-app.post('/api/professores', (req, res) => {
-  const { nome, especialidade, registroProfissional } = req.body;
-  if (!nome || !especialidade || !registroProfissional) {
-    return res.status(400).json({ erro: 'Todos os campos de Professor são obrigatórios.' });
-  }
-  if (professores.some(p => p.registroProfissional.toLowerCase() === registroProfissional.toLowerCase())) {
-    return res.status(409).json({ erro: 'Registro profissional (CREF) já cadastrado.' });
-  }
-  const novoProf = { id: nextProfessorId++, nome, especialidade, registroProfissional };
-  professores.push(novoProf);
-  res.status(201).json(novoProf);
-});
-
-app.put('/api/professores/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = professores.findIndex(p => p.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Professor não encontrado.' });
-
-  const { nome, especialidade, registroProfissional } = req.body;
-  professores[index] = { id, nome, especialidade, registroProfissional };
-  res.json(professores[index]);
-});
-
-app.delete('/api/professores/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = professores.findIndex(p => p.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Professor não encontrado.' });
-
-  // Bloqueia exclusão se houver treinos ativos vinculados
-  const possuiTreinos = treinos.some(t => t.professorId === id);
-  if (possuiTreinos) {
-    return res.status(400).json({ erro: 'Não é possível excluir um professor que possui treinos vinculados.' });
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    return res.end();
   }
 
-  professores.splice(index, 1);
-  res.status(204).send();
-});
+  const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const path = urlObj.pathname.replace(/\/$/, '') || '/api';
 
-// ==================== CRUD TREINOS ====================
-app.get('/api/treinos', (req, res) => {
-  const treinosEnriquecidos = treinos.map(t => ({
-    ...t,
-    aluno: alunos.find(a => a.id === t.alunoId) || null,
-    professor: professores.find(p => p.id === t.professorId) || null
-  }));
-  res.json(treinosEnriquecidos);
-});
+  try {
+    // ==================== STATUS ====================
+    if (req.method === 'GET' && (path === '' || path === '/' || path === '/api')) {
+      return responder(res, 200, {
+        status: 'Online',
+        projeto: 'Sistema de Academia API',
+        rotas: ['/api/alunos', '/api/professores', '/api/treinos', '/api/relatorios/treinos-por-professor']
+      });
+    }
 
-app.post('/api/treinos', (req, res) => {
-  const { alunoId, professorId, frequencia, exercicios } = req.body;
-  const aId = Number(alunoId);
-  const pId = Number(professorId);
+    // ==================== CRUD ALUNOS ====================
+    if (path === '/api/alunos') {
+      if (req.method === 'GET') return responder(res, 200, alunos);
+      if (req.method === 'POST') {
+        const { nome, idade, objetivo, plano } = await lerBody(req);
+        if (!nome || !idade || !objetivo || !plano) {
+          return responder(res, 400, { erro: 'Todos os campos de Aluno são obrigatórios.' });
+        }
+        const novo = { id: nextAlunoId++, nome, idade: Number(idade), objetivo, plano };
+        alunos.push(novo);
+        return responder(res, 201, novo);
+      }
+    }
 
-  if (!alunos.some(a => a.id === aId)) return res.status(400).json({ erro: 'Aluno inválido.' });
-  if (!professores.some(p => p.id === pId)) return res.status(400).json({ erro: 'Professor inválido.' });
-  if (!frequencia || !exercicios) return res.status(400).json({ erro: 'Frequência e exercícios são obrigatórios.' });
+    const matchAluno = path.match(/^\/api\/alunos\/(\d+)$/);
+    if (matchAluno) {
+      const id = Number(matchAluno[1]);
+      const idx = alunos.findIndex(a => a.id === id);
+      if (idx === -1) return responder(res, 404, { erro: 'Aluno não encontrado.' });
 
-  const novoTreino = { id: nextTreinoId++, alunoId: aId, professorId: pId, frequencia, exercicios };
-  treinos.push(novoTreino);
-  res.status(201).json(novoTreino);
-});
+      if (req.method === 'PUT') {
+        const { nome, idade, objetivo, plano } = await lerBody(req);
+        alunos[idx] = { id, nome, idade: Number(idade), objetivo, plano };
+        return responder(res, 200, alunos[idx]);
+      }
+      if (req.method === 'DELETE') {
+        treinos = treinos.filter(t => t.alunoId !== id);
+        alunos.splice(idx, 1);
+        return responder(res, 204, null);
+      }
+    }
 
-app.put('/api/treinos/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = treinos.findIndex(t => t.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Treino não encontrado.' });
+    // ==================== CRUD PROFESSORES ====================
+    if (path === '/api/professores') {
+      if (req.method === 'GET') return responder(res, 200, professores);
+      if (req.method === 'POST') {
+        const { nome, especialidade, registroProfissional } = await lerBody(req);
+        if (!nome || !especialidade || !registroProfissional) {
+          return responder(res, 400, { erro: 'Todos os campos de Professor são obrigatórios.' });
+        }
+        if (professores.some(p => p.registroProfissional.toLowerCase() === registroProfissional.toLowerCase())) {
+          return responder(res, 409, { erro: 'Registro profissional (CREF) já cadastrado.' });
+        }
+        const novo = { id: nextProfessorId++, nome, especialidade, registroProfissional };
+        professores.push(novo);
+        return responder(res, 201, novo);
+      }
+    }
 
-  const { alunoId, professorId, frequencia, exercicios } = req.body;
-  treinos[index] = {
-    id,
-    alunoId: Number(alunoId),
-    professorId: Number(professorId),
-    frequencia,
-    exercicios
-  };
-  res.json(treinos[index]);
-});
+    const matchProf = path.match(/^\/api\/professores\/(\d+)$/);
+    if (matchProf) {
+      const id = Number(matchProf[1]);
+      const idx = professores.findIndex(p => p.id === id);
+      if (idx === -1) return responder(res, 404, { erro: 'Professor não encontrado.' });
 
-app.delete('/api/treinos/:id', (req, res) => {
-  const id = Number(req.params.id);
-  const index = treinos.findIndex(t => t.id === id);
-  if (index === -1) return res.status(404).json({ erro: 'Treino não encontrado.' });
+      if (req.method === 'PUT') {
+        const { nome, especialidade, registroProfissional } = await lerBody(req);
+        professores[idx] = { id, nome, especialidade, registroProfissional };
+        return responder(res, 200, professores[idx]);
+      }
+      if (req.method === 'DELETE') {
+        if (treinos.some(t => t.professorId === id)) {
+          return responder(res, 400, { erro: 'Não é possível excluir um professor com treinos vinculados.' });
+        }
+        professores.splice(idx, 1);
+        return responder(res, 204, null);
+      }
+    }
 
-  treinos.splice(index, 1);
-  res.status(204).send();
-});
+    // ==================== CRUD TREINOS ====================
+    if (path === '/api/treinos') {
+      if (req.method === 'GET') {
+        const enriquecidos = treinos.map(t => ({
+          ...t,
+          aluno: alunos.find(a => a.id === t.alunoId) || null,
+          professor: professores.find(p => p.id === t.professorId) || null
+        }));
+        return responder(res, 200, enriquecidos);
+      }
+      if (req.method === 'POST') {
+        const { alunoId, professorId, frequencia, exercicios } = await lerBody(req);
+        const aId = Number(alunoId);
+        const pId = Number(professorId);
+        if (!alunos.some(a => a.id === aId)) return responder(res, 400, { erro: 'Aluno inválido.' });
+        if (!professores.some(p => p.id === pId)) return responder(res, 400, { erro: 'Professor inválido.' });
+        if (!frequencia || !exercicios) return responder(res, 400, { erro: 'Frequência e exercícios são obrigatórios.' });
 
-// ==================== RELATÓRIO: TREINOS POR PROFESSOR ====================
-app.get('/api/relatorios/treinos-por-professor', (req, res) => {
-  const relatorio = professores.map(prof => {
-    const treinosDoProf = treinos
-      .filter(t => t.professorId === prof.id)
-      .map(t => ({
-        ...t,
-        aluno: alunos.find(a => a.id === t.alunoId) || { nome: 'Aluno Removido' }
-      }));
+        const novo = { id: nextTreinoId++, alunoId: aId, professorId: pId, frequencia, exercicios };
+        treinos.push(novo);
+        return responder(res, 201, novo);
+      }
+    }
 
-    return {
-      professor: prof,
-      totalTreinos: treinosDoProf.length,
-      treinos: treinosDoProf
-    };
-  });
+    const matchTreino = path.match(/^\/api\/treinos\/(\d+)$/);
+    if (matchTreino) {
+      const id = Number(matchTreino[1]);
+      const idx = treinos.findIndex(t => t.id === id);
+      if (idx === -1) return responder(res, 404, { erro: 'Treino não encontrado.' });
 
-  res.json(relatorio);
-});
+      if (req.method === 'PUT') {
+        const { alunoId, professorId, frequencia, exercicios } = await lerBody(req);
+        treinos[idx] = { id, alunoId: Number(alunoId), professorId: Number(professorId), frequencia, exercicios };
+        return responder(res, 200, treinos[idx]);
+      }
+      if (req.method === 'DELETE') {
+        treinos.splice(idx, 1);
+        return responder(res, 204, null);
+      }
+    }
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Servidor rodando na porta ${PORT}`);
-});
+    // ==================== RELATÓRIO ====================
+    if (req.method === 'GET' && path === '/api/relatorios/treinos-por-professor') {
+      const relatorio = professores.map(prof => {
+        const treinosDoProf = treinos
+          .filter(t => t.professorId === prof.id)
+          .map(t => ({
+            ...t,
+            aluno: alunos.find(a => a.id === t.alunoId) || { nome: 'Aluno Removido' }
+          }));
+        return { professor: prof, totalTreinos: treinosDoProf.length, treinos: treinosDoProf };
+      });
+      return responder(res, 200, relatorio);
+    }
 
-module.exports = app;
+    return responder(res, 404, { erro: 'Rota não encontrada: ' + path });
+  } catch (err) {
+    return responder(res, 500, { erro: 'Erro interno na API', detalhe: err.message });
+  }
+};
